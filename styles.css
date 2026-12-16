@@ -67,7 +67,7 @@ button { color: inherit; }
 .segmented-control button { border: 0; background: transparent; padding: 6px 2px; color: #a8b4ad; font-size: 10px; cursor: pointer; }
 .segmented-control button.selected { background: rgba(164,213,181,.17); color: #c4e6cc; }
 .weather-section { padding-bottom: 14px; }
-.weather-grid { display: grid; grid-template-columns: repeat(5,1fr); gap: 5px; margin-top: 10px; }
+.weather-grid { display: grid; grid-template-columns: repeat(6,1fr); gap: 5px; margin-top: 10px; }
 .weather-option { display: grid; justify-items: center; gap: 3px; border: 1px solid transparent; background: rgba(255,255,255,.035); padding: 7px 2px 6px; color: #a4b2aa; cursor: pointer; }
 .weather-option span { font-size: 15px; line-height: 1; }
 .weather-option small { font-size: 8px; }

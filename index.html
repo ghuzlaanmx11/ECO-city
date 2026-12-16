@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261118-1">
+  <link rel="stylesheet" href="./styles.css?v=20261216-1">
   <script type="importmap">
     {
       "imports": {
@@ -76,6 +76,7 @@
           <button class="weather-option" data-weather="rainy"><span>☂</span><small>ممطر</small></button>
           <button class="weather-option" data-weather="foggy"><span>≋</span><small>ضباب</small></button>
           <button class="weather-option" data-weather="stormy"><span>ϟ</span><small>عاصف</small></button>
+          <button class="weather-option" data-weather="snowy"><span>❄</span><small>ثلجي</small></button>
         </div>
       </div>
 
@@ -137,7 +138,7 @@
       </div>
     </footer>
   </main>
-  <script id="eco-city-app" type="module" src="./src/main.js?v=20261118-2"></script>
+  <script id="eco-city-app" type="module" src="./src/main.js?v=20261216-1"></script>
   <script>
     document.querySelector("#eco-city-app").addEventListener("error", () => {
       const errorMessage = document.querySelector("#module-error");

@@ -32,7 +32,7 @@ try {
   throw error;
 }
 
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -64,7 +64,30 @@ const pointer = new THREE.Vector2();
 const pickables = [];
 const animated = [];
 const treeGroups = [];
+const palmFronds = [];
+const snowSurfaces = [];
 const turbineGroups = [];
+let cloudMaterial;
+let nightStars;
+let moonMesh;
+let lightning = 0;
+const atmosphereTargets = {
+  sky: new THREE.Color("#b5d1d1"),
+  fog: new THREE.Color("#a9c8c3"),
+  fogDensity: 0.0031,
+  cloudOpacity: 0.34,
+  rainOpacity: 0,
+  snowOpacity: 0,
+  snowCover: 0,
+  wetness: 0,
+  winter: 0,
+  sun: new THREE.Color("#fff1d2"),
+  sunIntensity: 2.2,
+  weatherLightScale: 1,
+  hemisphereIntensity: 1.15,
+  exposure: 1.05,
+  sunPosition: new THREE.Vector3(-35, 58, 24),
+};
 const material = (color, roughness = 0.8, metalness = 0.04) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
 const mats = {
   ground: material("#526a5b"),
@@ -76,10 +99,15 @@ const mats = {
   green: material("#78a67d"),
   leaf: new THREE.MeshStandardMaterial({ color: "#6da775", roughness: 0.92 }),
   leafLight: new THREE.MeshStandardMaterial({ color: "#a1c989", roughness: 0.95 }),
+  palmLeaf: new THREE.MeshStandardMaterial({ color: "#4f8862", roughness: 0.9, side: THREE.DoubleSide }),
   trunk: material("#735744"),
   solar: new THREE.MeshStandardMaterial({ color: "#244b65", roughness: 0.34, metalness: 0.52 }),
   roadMark: material("#c7c69d"),
 };
+const leafColors = [mats.leaf.color.clone(), mats.leafLight.color.clone(), mats.palmLeaf.color.clone()];
+const winterLeafColors = [new THREE.Color("#b5c7a6"), new THREE.Color("#d0d5b9"), new THREE.Color("#c1cbaa")];
+const dryRoadColor = mats.road.color.clone();
+const wetRoadColor = new THREE.Color("#17272c");
 
 const sun = new THREE.DirectionalLight("#fff1d2", 2.2);
 sun.position.set(-35, 58, 24);
@@ -180,6 +208,72 @@ function addTree(parent, x, z, scale = 1) {
   return group;
 }
 
+function addPalm(parent, x, z, scale = 1) {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  group.scale.setScalar(scale);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.32, 4.8, 9), mats.trunk);
+  trunk.position.y = 2.4;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  group.add(trunk);
+
+  const vertices = [];
+  const indices = [];
+  const frondCount = 9;
+  const segments = 8;
+  for (let frond = 0; frond < frondCount; frond++) {
+    const angle = frond * Math.PI * 2 / frondCount + 0.14;
+    const direction = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
+    const side = new THREE.Vector3(-direction.z, 0, direction.x);
+    const start = vertices.length / 3;
+    for (let segment = 0; segment <= segments; segment++) {
+      const t = segment / segments;
+      const length = 2.5;
+      const center = new THREE.Vector3(
+        direction.x * length * t,
+        4.7 + 1.35 * t - 1.9 * t * t,
+        direction.z * length * t,
+      );
+      const width = Math.sin(Math.PI * t) * 0.3 + 0.025;
+      for (const edge of [-1, 1]) {
+        const point = center.clone().addScaledVector(side, width * edge);
+        vertices.push(point.x, point.y, point.z);
+      }
+      if (segment < segments) {
+        const a = start + segment * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+  }
+  const frondGeometry = new THREE.BufferGeometry();
+  frondGeometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  frondGeometry.setIndex(indices);
+  frondGeometry.computeVertexNormals();
+  const fronds = new THREE.Mesh(frondGeometry, mats.palmLeaf);
+  fronds.castShadow = true;
+  fronds.userData.info = infoData.tree;
+  register(fronds, infoData.tree);
+  group.add(fronds);
+
+  const ringGeometry = new THREE.TorusGeometry(0.23, 0.018, 4, 9);
+  const rings = new THREE.InstancedMesh(ringGeometry, mats.trunk, 8);
+  const ringMatrix = new THREE.Matrix4();
+  for (let segment = 0; segment < 8; segment++) {
+    ringMatrix.compose(
+      new THREE.Vector3(0, 0.65 + segment * 0.52, 0),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)),
+      new THREE.Vector3(1 + segment * 0.035, 1, 1 + segment * 0.035),
+    );
+    rings.setMatrixAt(segment, ringMatrix);
+  }
+  group.add(rings);
+  parent.add(group);
+  treeGroups.push(group);
+  palmFronds.push(fronds);
+  return group;
+}
+
 function addPark(x, z, width = 12, depth = 11) {
   const park = new THREE.Group();
   park.position.set(x, 0, z);
@@ -190,6 +284,31 @@ function addPark(x, z, width = 12, depth = 11) {
     const tz = (Math.random() - 0.5) * (depth - 2);
     addTree(park, tx, tz, 0.78 + Math.random() * 0.25);
   }
+  const shrubGeometry = new THREE.IcosahedronGeometry(0.42, 1);
+  const shrubs = new THREE.InstancedMesh(shrubGeometry, mats.leaf, 8);
+  const shrubMatrix = new THREE.Matrix4();
+  const shrubPosition = new THREE.Vector3();
+  const shrubScale = new THREE.Vector3();
+  const shrubRotation = new THREE.Quaternion();
+  for (let i = 0; i < 8; i++) {
+    shrubPosition.set((Math.random() - 0.5) * (width - 1.5), 0.38, (Math.random() - 0.5) * (depth - 1.5));
+    shrubScale.set(0.72 + Math.random() * 0.7, 0.65 + Math.random() * 0.6, 0.72 + Math.random() * 0.7);
+    shrubRotation.setFromEuler(new THREE.Euler(0, Math.random() * Math.PI, 0));
+    shrubMatrix.compose(shrubPosition, shrubRotation, shrubScale);
+    shrubs.setMatrixAt(i, shrubMatrix);
+  }
+  shrubs.castShadow = true;
+  shrubs.receiveShadow = true;
+  park.add(shrubs);
+  const snowCover = new THREE.Mesh(
+    new THREE.PlaneGeometry(width - 0.3, depth - 0.3),
+    new THREE.MeshBasicMaterial({ color: "#eaf1ed", transparent: true, opacity: 0, depthWrite: false }),
+  );
+  snowCover.rotation.x = -Math.PI / 2;
+  snowCover.position.y = 0.253;
+  snowCover.visible = false;
+  park.add(snowCover);
+  snowSurfaces.push(snowCover);
   for (let i = -1; i <= 1; i++) {
     box(park, "ممر الحديقة", [i * 3, 0.27, 0], [0.9, 0.035, depth - 1], mats.sidewalk, { castShadow: false });
   }
@@ -217,6 +336,18 @@ function addBuilding(x, z, width, depth, height, style, info = infoData.resident
   base.receiveShadow = true;
   group.add(base);
   register(base, info);
+  if (style !== "cylinder") {
+    const stepped = style === "stepped";
+    const snowCover = new THREE.Mesh(
+      new THREE.PlaneGeometry(width * (stepped ? 0.56 : 0.96), depth * (stepped ? 0.6 : 0.96)),
+      new THREE.MeshBasicMaterial({ color: "#eaf1ed", transparent: true, opacity: 0, depthWrite: false }),
+    );
+    snowCover.rotation.x = -Math.PI / 2;
+    snowCover.position.y = stepped ? height * 1.075 + 0.015 : height + 0.015;
+    snowCover.visible = false;
+    group.add(snowCover);
+    snowSurfaces.push(snowCover);
+  }
 
   const floors = Math.max(3, Math.floor(height / 2.7));
   if (style === "stepped") {
@@ -389,6 +520,11 @@ function addCity() {
   addStreetFurniture();
   addClouds();
   addRain();
+  addSnow();
+  for (let z = -48; z <= 48; z += 12) {
+    addPalm(city, -61 + (Math.random() - 0.5) * 1.2, z + (Math.random() - 0.5) * 2, 0.82 + Math.random() * 0.36);
+    addPalm(city, 61 + (Math.random() - 0.5) * 1.2, z + (Math.random() - 0.5) * 2, 0.82 + Math.random() * 0.36);
+  }
 }
 
 function addFountain() {
@@ -422,7 +558,7 @@ function addStreetFurniture() {
 }
 
 function addClouds() {
-  const cloudMaterial = new THREE.MeshStandardMaterial({ color: "#f0f3e8", transparent: true, opacity: 0.34, roughness: 1, depthWrite: false });
+  cloudMaterial = new THREE.MeshStandardMaterial({ color: "#f0f3e8", transparent: true, opacity: 0.34, roughness: 1, depthWrite: false });
   for (let i = 0; i < 14; i++) {
     const cloud = new THREE.Group();
     const x = (Math.random() - 0.5) * 130;
@@ -452,13 +588,77 @@ function addRain() {
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const rain = new THREE.Points(geometry, new THREE.PointsMaterial({ color: "#c7e0e2", size: 0.16, transparent: true, opacity: 0.7 }));
+  const rain = new THREE.Points(geometry, new THREE.PointsMaterial({ color: "#c7e0e2", size: 0.16, transparent: true, opacity: 0.7, depthWrite: false }));
   rain.visible = false;
   rain.userData.isRain = true;
   city.add(rain);
   animated.push(rain);
 }
 
+function addSnow() {
+  const count = window.innerWidth < 760 ? 700 : 1200;
+  const positions = new Float32Array(count * 3);
+  const velocities = new Float32Array(count);
+  const sizes = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 125;
+    positions[i * 3 + 1] = Math.random() * 55;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * 110;
+    velocities[i] = 2.4 + Math.random() * 4.2;
+    sizes[i] = 0.35 + Math.random() * 0.9;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+  const snowMaterial = new THREE.PointsMaterial({
+    color: "#edf5f2",
+    size: 0.65,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  snowMaterial.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("void main() {", "attribute float aSize;\nvoid main() {")
+      .replace("gl_PointSize = size;", "gl_PointSize = size * aSize;");
+  };
+  const snow = new THREE.Points(geometry, snowMaterial);
+  snow.visible = false;
+  snow.userData.isSnow = true;
+  snow.userData.velocities = velocities;
+  city.add(snow);
+  animated.push(snow);
+}
+
+function addNightSky() {
+  const positions = new Float32Array(1500);
+  for (let i = 0; i < positions.length; i += 3) {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 145 + Math.random() * 90;
+    positions[i] = Math.cos(angle) * radius;
+    positions[i + 1] = 75 + Math.random() * 120;
+    positions[i + 2] = Math.sin(angle) * radius;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  nightStars = new THREE.Points(geometry, new THREE.PointsMaterial({
+    color: "#d9f3ea",
+    size: 0.75,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  }));
+  nightStars.userData.isNightSky = true;
+  scene.add(nightStars);
+  moonMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(4.5, 24, 16),
+    new THREE.MeshBasicMaterial({ color: "#e5e8d5", transparent: true, opacity: 0 }),
+  );
+  moonMesh.position.set(-75, 82, -76);
+  moonMesh.userData.isMoon = true;
+  scene.add(moonMesh);
+}
 function addStarsAndEarth() {
   const stars = new THREE.BufferGeometry();
   const starPositions = new Float32Array(2100);
@@ -519,8 +719,10 @@ let currentTime = "day";
 let currentWeather = "sunny";
 let windStrength = 1;
 let cityEntered = false;
+let snowAccumulation = 0;
 addStarsAndEarth();
 addCity();
+addNightSky();
 setWeather("sunny");
 setTimeOfDay("day");
 
@@ -586,13 +788,13 @@ function setTimeOfDay(time) {
     night: { sky: "#101f32", fog: "#263746", sun: "#8cb6d5", intensity: 0.55, hemi: 0.6, exposure: 0.9, label: "ليل" },
   };
   const current = settings[time] || settings.day;
-  scene.background.set(current.sky);
-  scene.fog.color.set(current.fog);
-  sun.color.set(current.sun);
-  sun.intensity = current.intensity;
-  hemisphere.intensity = current.hemi;
-  renderer.toneMappingExposure = current.exposure;
-  sun.position.set(time === "sunset" ? 45 : -35, time === "night" ? 22 : 58, time === "dawn" ? -34 : 24);
+  atmosphereTargets.sky.set(current.sky);
+  atmosphereTargets.fog.set(current.fog);
+  atmosphereTargets.sun.set(current.sun);
+  atmosphereTargets.sunIntensity = current.intensity * atmosphereTargets.weatherLightScale;
+  atmosphereTargets.hemisphereIntensity = current.hemi;
+  atmosphereTargets.exposure = current.exposure;
+  atmosphereTargets.sunPosition.set(time === "sunset" ? 45 : -35, time === "night" ? 22 : 58, time === "dawn" ? -34 : 24);
   ui.clockLabel.textContent = `الآن · ${current.label}`;
   document.querySelectorAll("[data-time]").forEach((button) => button.classList.toggle("selected", button.dataset.time === time));
   city.traverse((object) => {
@@ -605,27 +807,29 @@ function setTimeOfDay(time) {
 function setWeather(weather) {
   currentWeather = weather;
   const rain = city.children.find((child) => child.userData.isRain);
+  const snow = city.children.find((child) => child.userData.isSnow);
   const weatherSettings = {
-    sunny: { fog: 0.0031, clouds: 0.34, rain: false, wind: 1, label: "مشمس" },
-    cloudy: { fog: 0.0042, clouds: 0.68, rain: false, wind: 1.15, label: "غائم" },
-    rainy: { fog: 0.006, clouds: 0.7, rain: true, wind: 1.3, label: "ممطر" },
-    foggy: { fog: 0.014, clouds: 0.55, rain: false, wind: 0.7, label: "ضباب" },
-    stormy: { fog: 0.009, clouds: 0.76, rain: true, wind: 2.6, label: "عاصف" },
+    sunny: { fog: 0.0031, clouds: 0.34, rain: 0, snow: 0, cover: 0, winter: 0, wetness: 0, light: 1, wind: 1, label: "مشمس" },
+    cloudy: { fog: 0.0042, clouds: 0.68, rain: 0, snow: 0, cover: 0, winter: 0, wetness: 0, light: 0.92, wind: 1.15, label: "غائم" },
+    rainy: { fog: 0.006, clouds: 0.7, rain: 0.62, snow: 0, cover: 0, winter: 0, wetness: 0.62, light: 0.84, wind: 1.3, label: "ممطر" },
+    foggy: { fog: 0.014, clouds: 0.55, rain: 0, snow: 0, cover: 0, winter: 0, wetness: 0, light: 0.88, wind: 0.7, label: "ضباب" },
+    stormy: { fog: 0.009, clouds: 0.76, rain: 0.9, snow: 0, cover: 0, winter: 0, wetness: 0.88, light: 0.66, wind: 2.6, label: "عاصف" },
+    snowy: { fog: 0.0075, clouds: 0.82, rain: 0, snow: 0.92, cover: 0.82, winter: 1, wetness: 0.08, light: 0.88, wind: 1.45, label: "ثلجي" },
   };
   const state = weatherSettings[weather] || weatherSettings.sunny;
-  scene.fog.density = state.fog;
-  if (rain) rain.visible = state.rain;
-  city.traverse((object) => {
-    if (object.userData.isCloud) {
-      object.traverse((child) => {
-        if (child.isMesh) child.material.opacity = state.clouds;
-      });
-    }
-  });
+  atmosphereTargets.fogDensity = state.fog;
+  atmosphereTargets.cloudOpacity = state.clouds;
+  atmosphereTargets.rainOpacity = state.rain;
+  atmosphereTargets.snowOpacity = state.snow;
+  atmosphereTargets.snowCover = state.cover;
+  atmosphereTargets.winter = state.winter;
+  atmosphereTargets.wetness = state.wetness;
+  atmosphereTargets.weatherLightScale = state.light;
+  if (rain) rain.visible = rain.visible || state.rain > 0;
+  if (snow) snow.visible = snow.visible || state.snow > 0;
   windStrength = state.wind;
   document.querySelectorAll("[data-weather]").forEach((button) => button.classList.toggle("selected", button.dataset.weather === weather));
-  if (weather === "stormy") sun.intensity = currentTime === "night" ? 0.4 : 1.45;
-  else setTimeOfDay(currentTime);
+  setTimeOfDay(currentTime);
   if (cityEntered) showToast(`تم تغيير الطقس إلى: ${state.label}`);
 }
 
@@ -718,9 +922,47 @@ function animate() {
       controls.target.lerp(transitionLook, 0.035);
     }
     controls.update();
+    const blend = 1 - Math.exp(-delta * 1.8);
+    scene.background.lerp(atmosphereTargets.sky, blend);
+    scene.fog.color.lerp(atmosphereTargets.fog, blend);
+    scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, atmosphereTargets.fogDensity, blend);
+    sun.color.lerp(atmosphereTargets.sun, blend);
+    sun.intensity = THREE.MathUtils.lerp(sun.intensity, atmosphereTargets.sunIntensity, blend);
+    hemisphere.intensity = THREE.MathUtils.lerp(hemisphere.intensity, atmosphereTargets.hemisphereIntensity, blend);
+    renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, atmosphereTargets.exposure, blend);
+    sun.position.lerp(atmosphereTargets.sunPosition, blend);
+    if (cloudMaterial) cloudMaterial.opacity = THREE.MathUtils.lerp(cloudMaterial.opacity, atmosphereTargets.cloudOpacity, blend);
+    snowAccumulation = THREE.MathUtils.clamp(
+      snowAccumulation + (atmosphereTargets.snowCover > snowAccumulation ? delta * 0.055 : -delta * 0.045),
+      0,
+      atmosphereTargets.snowCover,
+    );
+    const snowCoverOpacity = snowAccumulation;
+    snowSurfaces.forEach((surface) => {
+      surface.visible = atmosphereTargets.snowCover > 0.01 || surface.material.opacity > 0.01;
+      surface.material.opacity = THREE.MathUtils.lerp(surface.material.opacity, snowCoverOpacity, blend);
+    });
+    mats.road.color.lerpColors(dryRoadColor, wetRoadColor, THREE.MathUtils.lerp(mats.road.userData.wetness || 0, atmosphereTargets.wetness, blend));
+    mats.road.userData.wetness = THREE.MathUtils.lerp(mats.road.userData.wetness || 0, atmosphereTargets.wetness, blend);
+    mats.road.roughness = THREE.MathUtils.lerp(0.92, 0.38, mats.road.userData.wetness);
+    mats.leaf.color.lerpColors(leafColors[0], winterLeafColors[0], THREE.MathUtils.lerp(mats.leaf.userData.winter || 0, atmosphereTargets.winter, blend));
+    mats.leafLight.color.lerpColors(leafColors[1], winterLeafColors[1], THREE.MathUtils.lerp(mats.leafLight.userData.winter || 0, atmosphereTargets.winter, blend));
+    mats.palmLeaf.color.lerpColors(leafColors[2], winterLeafColors[2], THREE.MathUtils.lerp(mats.palmLeaf.userData.winter || 0, atmosphereTargets.winter, blend));
+    [mats.leaf, mats.leafLight, mats.palmLeaf].forEach((leaf) => {
+      leaf.userData.winter = THREE.MathUtils.lerp(leaf.userData.winter || 0, atmosphereTargets.winter, blend);
+    });
+    if (nightStars) nightStars.material.opacity = THREE.MathUtils.lerp(nightStars.material.opacity, currentTime === "night" ? 0.82 : 0, blend);
+    if (moonMesh) moonMesh.material.opacity = THREE.MathUtils.lerp(moonMesh.material.opacity, currentTime === "night" ? 0.92 : 0, blend);
+    if (currentWeather === "stormy" && Math.random() < 0.002) lightning = 1;
+    lightning = Math.max(0, lightning - delta * 5);
+    sun.intensity += lightning * 1.8;
     animated.forEach((object) => {
       if (object.userData.isRain) {
-        if (!object.visible) return;
+        object.material.opacity = THREE.MathUtils.lerp(object.material.opacity, atmosphereTargets.rainOpacity, blend);
+        if (object.material.opacity < 0.01 && atmosphereTargets.rainOpacity === 0) {
+          object.visible = false;
+          return;
+        }
         const positions = object.geometry.attributes.position;
         for (let i = 0; i < positions.count; i++) {
           let y = positions.getY(i) - delta * (currentWeather === "stormy" ? 38 : 25);
@@ -729,19 +971,42 @@ function animate() {
           positions.setX(i, positions.getX(i) + delta * (currentWeather === "stormy" ? 7 : 1.5));
         }
         positions.needsUpdate = true;
+      } else if (object.userData.isSnow) {
+        object.material.opacity = THREE.MathUtils.lerp(object.material.opacity, atmosphereTargets.snowOpacity, blend);
+        if (object.material.opacity < 0.01 && atmosphereTargets.snowOpacity === 0) {
+          object.visible = false;
+          return;
+        }
+        const positions = object.geometry.attributes.position;
+        const velocities = object.userData.velocities;
+        for (let i = 0; i < positions.count; i++) {
+          let y = positions.getY(i) - delta * velocities[i] * windStrength;
+          let x = positions.getX(i) + delta * (Math.sin(elapsed * 0.6 + i) * 0.45 + windStrength * 0.8);
+          if (y < 0) {
+            y = 50 + Math.random() * 7;
+            x = (Math.random() - 0.5) * 120;
+          }
+          positions.setY(i, y);
+          positions.setX(i, x);
+        }
+        positions.needsUpdate = true;
       } else if (object.userData.routeOffset !== undefined) {
         const route = ((elapsed * (0.035 + transportLevel * 0.00045) + object.userData.routeOffset) % 1);
         object.position.x = -52 + route * 104;
       } else if (object.userData.startX !== undefined) {
         object.position.x += delta * object.userData.drift * windStrength;
         if (object.position.x > 75) object.position.x = -75;
+        object.position.z += Math.sin(elapsed * 0.1 + object.userData.startX) * delta * 0.08 * windStrength;
       }
     });
+    treeGroups.forEach((tree, index) => {
+      tree.rotation.z = Math.sin(elapsed * 0.7 + index * 1.7) * 0.012 * windStrength;
+    });
+    palmFronds.forEach((frond, index) => {
+      frond.rotation.z = Math.sin(elapsed * 0.9 + index) * 0.025 * windStrength;
+      frond.rotation.x = Math.cos(elapsed * 0.65 + index) * 0.018 * windStrength;
+    });
     turbineGroups.forEach((hub) => { hub.rotation.z += delta * (0.7 * windStrength); });
-    if (currentWeather === "stormy" && Math.random() < 0.002) {
-      sun.intensity = 4;
-      setTimeout(() => { sun.intensity = currentTime === "night" ? 0.4 : 1.45; }, 90);
-    }
   }
   renderer.render(scene, camera);
 }
@@ -794,7 +1059,7 @@ window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 });
 
 updateMetrics();
